@@ -13,7 +13,9 @@
     randomBusy: false,
     copyRound: 0,
     copyBusy: false,
-    serverUrl: ""
+    serverUrl: "",
+    replaceId: "",
+    replaceSyncKey: ""
   };
 
   // ---------------- 通用 UI ----------------
@@ -74,6 +76,9 @@
       toast("照片太大了，请换一张");
       return;
     }
+    // 换了照片就是一张新海报，不再覆盖上一张
+    state.replaceId = "";
+    state.replaceSyncKey = "";
     try {
       const buf = await file.arrayBuffer();
       state.exif = SnapStory.parseExif(buf);
@@ -582,6 +587,8 @@
     state.photo = null;
     state.exif = {};
     state.story = "";
+    state.replaceId = "";
+    state.replaceSyncKey = "";
     $("story-input").value = "";
     $("voice-tip").textContent = "说完会自动变成文字，可以再改";
     $("shot-preview").removeAttribute("src");
@@ -643,10 +650,17 @@
       const pw = await SnapStory.resolvePlaceWeather(coords, oldPhoto);
       const ai = await SnapStory.analyzePhoto(state.photo, state.story, 0, pw.weather);
 
+      // 从结果页点「换一个风格」回来时，复用同一张海报，避免相册里出现多张
+      const reuseId = state.replaceId;
+      const reuseSyncKey = state.replaceSyncKey;
+      const old = reuseId ? SnapStory.getPoster(reuseId) : null;
+      state.replaceId = "";
+      state.replaceSyncKey = "";
+
       const a = ai.analysis;
       const recipe = {
-        id: SnapStory.newId(),
-        syncKey: SnapStory.newSyncKey(),
+        id: reuseId || SnapStory.newId(),
+        syncKey: reuseSyncKey || SnapStory.newSyncKey(),
         style: state.style,
         photo: state.photo,
         dateText: SnapStory.formatDateCN(captured),
@@ -660,8 +674,8 @@
         keywords: a.keywords || [],
         blessing: a.blessing || SnapStory.FALLBACK_BLESSINGS[state.style],
         story: state.story,
-        comments: [],
-        createdAt: Date.now(),
+        comments: (old && Array.isArray(old.comments)) ? old.comments : [],
+        createdAt: (old && old.createdAt) || Date.now(),
         aiUsed: !!ai.aiUsed
       };
 
@@ -988,7 +1002,8 @@
       $("page-link").href = pageUrl;
       $("qr-img").src = SnapStory.makeQrCanvas(pageUrl, 560).toDataURL("image/png");
       renderInsight(recipe, ai);
-      // 换风格不写入 gallery，只有首次生成才保存
+      // 换风格后覆盖同一张海报，相册里始终只留最后一个版本
+      SnapStory.savePoster(recipe);
       if (recipe.syncKey && window.SnapSync) {
         SnapSync.uploadPoster(dataUrl, `snapstory-${recipe.id}.jpg`, recipe.syncKey)
           .catch(() => { /* 忽略，留言仍可同步 */ });
@@ -1132,6 +1147,11 @@
     }
     clearTimeout(refreshTimer);
     resetRandomCycle();
+    // 同一张照片只保留最后一张海报：记录当前海报，重新生成时覆盖它
+    if (state.recipe) {
+      state.replaceId = state.recipe.id;
+      state.replaceSyncKey = state.recipe.syncKey || "";
+    }
     setStep(3);
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
@@ -1149,6 +1169,8 @@
     state.story = "";
     state.recipe = null;
     state.pageUrl = "";
+    state.replaceId = "";
+    state.replaceSyncKey = "";
     $("story-input").value = "";
     $("voice-tip").textContent = "说完会自动变成文字，可以再改";
     $("shot-preview").removeAttribute("src");
